@@ -1,0 +1,15 @@
+<?php
+
+namespace SrwVendor\Forms\Field;
+
+class ButtonField extends NoValueField
+{
+    public function get_template_name(): string
+    {
+        return 'button';
+    }
+    public function get_type(): string
+    {
+        return 'button';
+    }
+}

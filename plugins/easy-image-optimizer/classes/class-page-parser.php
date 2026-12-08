@@ -1,0 +1,387 @@
+<?php
+/**
+ * Implements basic page parsing functions.
+ *
+ * @link https://ewww.io
+ * @package EIO
+ */
+
+namespace EasyIO;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * HTML element and attribute parsing, replacing, etc.
+ */
+class Page_Parser extends Base {
+
+	/**
+	 * Allowed image extensions.
+	 *
+	 * @access protected
+	 * @var array $extensions
+	 */
+	protected $extensions = array(
+		'gif',
+		'jpg',
+		'jpeg',
+		'jpe',
+		'png',
+		'svg',
+		'webp',
+	);
+
+	/**
+	 * Indicates if we are filtering ExactDN urls.
+	 *
+	 * @access protected
+	 * @var bool $parsing_exactdn
+	 */
+	protected $parsing_exactdn = false;
+
+	/**
+	 * List of images that will be preloaded.
+	 *
+	 * @var array $preload_images
+	 */
+	public $preload_images = array();
+
+	/**
+	 * Match all images and any relevant <a> tags in a block of HTML.
+	 *
+	 * The hyperlinks param implies that the src attribute is required, but not the other way around.
+	 *
+	 * @param string $content Some HTML.
+	 * @param bool   $hyperlinks Default true. Should we include encasing hyperlinks in our search.
+	 * @param bool   $src_required Default true. Should we look only for images with src attributes.
+	 * @param int    $flags Optional. Flags passed to preg_match_all. Default 0.
+	 * @return array An array of $images matches, where $images[0] is
+	 *         an array of full matches, and the link_url, img_tag,
+	 *         and img_url keys are arrays of those matches.
+	 */
+	public function get_images_from_html( $content, $hyperlinks = true, $src_required = true, $flags = 0 ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$images          = array();
+		$unquoted_images = array();
+
+		if ( empty( $content ) ) {
+			return $images;
+		}
+		$unquoted_pattern = '';
+		$search_pattern   = '#(?P<img_tag><img\s[^\\\\>]+>)#is';
+		if ( $hyperlinks ) {
+			$this->debug_message( 'using div/figure+hyperlink(a) patterns with src required' );
+			$search_pattern = '#(?:<div[^>]*?\s+?class\s*=\s*["\'](?P<div_class>[\w\s-]+?)["\'][^>]*?>\s*(?:<span[^>]*?></span>)?)?(?:<figure[^>]*?\s+?class\s*=\s*["\'](?P<figure_class>[\w\s-]+?)["\'][^>]*?>\s*)?(?:<a[^>]*?\s+?href\s*=\s*["\'](?P<link_url>[^\s]+?)["\'][^>]*?>\s*)?(?P<img_tag><img[^>]*?\s+?src\s*=\s*("|\')(?P<img_url>(?!\5)[^\\\\]+?)\5[^>]*?>){1}(?:\s*</a>)?#is';
+			// New simplified search pattern.
+			$search_pattern = '#(?:(?P<div_tag><div[^\\\\>]*?>\s*)(?:<span[^\\\\>]*?></span>)?)?(?P<figure_tag><figure[^\\\\>]*?>\s*)?(?P<link_tag><a[^>]*?>\s*)?(?P<img_tag><img[^\\\\>]+>){1}(?:\s*</a>)?#is';
+		} elseif ( $src_required ) {
+			$this->debug_message( 'using plain img pattern, src still required' );
+			$search_pattern = '#(?P<img_tag><img[^>]*?\s+?src\s*=\s*("|\')(?P<img_url>(?!\2)[^\\\\]+?)\2[^>]*?>)#is';
+			// New simplified search pattern.
+			$search_pattern = '#(?P<img_tag><img\s[^\\\\>]+>)#is';
+		}
+		if ( \preg_match_all( $search_pattern, $content, $images, $flags ) ) {
+			$this->debug_message( 'found ' . \count( $images[0] ) . ' image elements with quoted pattern' );
+			foreach ( $images as $key => $unused ) {
+				// Simplify the output as much as possible.
+				if ( \is_numeric( $key ) && $key > 0 ) {
+					unset( $images[ $key ] );
+				}
+			}
+			/* $this->debug_message( print_r( $images, true ) ); */
+		}
+		$images = \array_filter( $images );
+		if ( $unquoted_pattern && \preg_match_all( $unquoted_pattern, $content, $unquoted_images, $flags ) ) {
+			$this->debug_message( 'found ' . \count( $unquoted_images[0] ) . ' image elements with unquoted pattern' );
+			foreach ( $unquoted_images as $key => $unused ) {
+				// Simplify the output as much as possible.
+				if ( \is_numeric( $key ) && $key > 0 ) {
+					unset( $unquoted_images[ $key ] );
+				}
+			}
+			/* $this->debug_message( print_r( $unquoted_images, true ) ); */
+		}
+		$unquoted_images = \array_filter( $unquoted_images );
+		if ( ! empty( $images ) && ! empty( $unquoted_images ) ) {
+			$this->debug_message( 'both patterns found results, merging' );
+			/* $this->debug_message( print_r( $images, true ) ); */
+			$images = \array_merge_recursive( $images, $unquoted_images );
+			/* $this->debug_message( print_r( $images, true ) ); */
+			if ( ! empty( $images[0] ) && ! empty( $images[1] ) ) {
+				$images[0] = \array_merge( $images[0], $images[1] );
+				unset( $images[1] );
+			}
+		} elseif ( empty( $images ) && ! empty( $unquoted_images ) ) {
+			$this->debug_message( 'unquoted results only, subbing in' );
+			$images = $unquoted_images;
+		}
+		/* $this->debug_message( print_r( $images, true ) ); */
+		return $images;
+	}
+
+	/**
+	 * Match all images wrapped in <noscript> tags in a block of HTML.
+	 *
+	 * @param string $content Some HTML.
+	 * @return array An array of $images matches, where $images[0] is
+	 *         an array of full matches, and the noscript_tag, img_tag,
+	 *         and img_url keys are arrays of those matches.
+	 */
+	public function get_noscript_images_from_html( $content ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$images = array();
+
+		if ( ! empty( $content ) && \preg_match_all( '#(?P<noscript_tag><noscript[^>]*?>\s*)(?P<img_tag><img[^>]*?\s+?src\s*=\s*["\'](?P<img_url>[^\s]+?)["\'][^>]*?>){1}(?:\s*</noscript>)?#is', $content, $images ) ) {
+			foreach ( $images as $key => $unused ) {
+				// Simplify the output as much as possible, mostly for confirming test results.
+				if ( \is_numeric( $key ) && $key > 0 ) {
+					unset( $images[ $key ] );
+				}
+			}
+			return $images;
+		}
+		return array();
+	}
+
+	/**
+	 * Match all sources wrapped in <picture> tags in a block of HTML.
+	 *
+	 * @param string $content Some HTML.
+	 * @param int    $flags Optional. Flags passed to preg_match_all. Default 0.
+	 * @return array An array of $pictures matches, containing full elements with ending tags.
+	 */
+	public function get_picture_tags_from_html( $content, $flags = 0 ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$pictures = array();
+		if ( ! empty( $content ) && \preg_match_all( '#(?:<picture[^>]*?>\s*)(?:<source[^>]*?>)+(?:.*?</picture>)?#is', $content, $pictures, $flags ) ) {
+			return $pictures[0];
+		}
+		return array();
+	}
+
+	/**
+	 * Match all <style> tags in a block of HTML.
+	 *
+	 * @param string $content Some HTML.
+	 * @return array An array of $styles matches, containing full elements with ending tags.
+	 */
+	public function get_style_tags_from_html( $content ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$styles = array();
+		if ( ! empty( $content ) && \preg_match_all( '#<style[^>]*?>.*?</style>#is', $content, $styles ) ) {
+			return $styles[0];
+		}
+		return array();
+	}
+
+	/**
+	 * Get a list of images that are going to be preloaded.
+	 *
+	 * @param string $content Some HTML.
+	 */
+	public function get_preload_images( $content ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		if ( count( $this->preload_images ) ) {
+			$this->debug_message( 'already got some' );
+			return;
+		}
+		$links = $this->get_elements_from_html( $content, 'link' );
+		foreach ( $links as $link ) {
+			$link_tag = new HTML_Tag( $link );
+			if ( 'preload' === $link_tag->get_attribute( 'rel' ) && 'image' === $link_tag->get_attribute( 'as' ) ) {
+				$url = $link_tag->get_attribute( 'href' );
+				if ( $url ) {
+					$this->debug_message( "found preload for $url" );
+					$path   = $this->parse_url( $url, PHP_URL_PATH );
+					$srcset = $link_tag->get_attribute( 'imagesrcset' );
+					if ( $path ) {
+						$this->debug_message( "parsed it down to $path" );
+						$this->preload_images[] = array(
+							'tag'    => $link,
+							'url'    => $url,
+							'path'   => $path,
+							'srcset' => $srcset,
+							'found'  => false,
+						);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Match all elements by tag name in a block of HTML. Does not retrieve contents or closing tags.
+	 *
+	 * Can be used to retrieve all tags from a given section of HTML, but use with caution, as that could be resource intensive.
+	 *
+	 * @param string $content Some HTML.
+	 * @param string $tag_name The name of the elements to retrieve. Optional.
+	 * @param int    $flags Optional. Flags passed to preg_match_all. Default 0.
+	 * @return array An array of $elements.
+	 */
+	public function get_elements_from_html( $content, $tag_name = '', $flags = 0 ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		if ( $tag_name && ! \ctype_alpha( \str_replace( '-', '', $tag_name ) ) ) {
+			return array();
+		}
+		if ( ! empty( $content ) && empty( $tag_name ) && \preg_match_all( '#<\w+(\s[^\\\\>]+?)?>#s', $content, $elements, $flags ) ) {
+			return $elements[0];
+		}
+		if ( ! empty( $content ) && \preg_match_all( '#<' . $tag_name . '\s[^\\\\>]+?>#is', $content, $elements, $flags ) ) {
+			return $elements[0];
+		}
+		return array();
+	}
+
+	/**
+	 * Try to determine height and width from strings WP appends to resized image filenames.
+	 *
+	 * @param string $src The image URL.
+	 * @param bool   $use_params Check ExactDN image parameters for additional size information. Default to false.
+	 * @return array An array consisting of width and height.
+	 */
+	public function get_dimensions_from_filename( $src, $use_params = false ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$width_height_string = array();
+		$this->debug_message( "looking for dimensions in $src" );
+		$width_param  = false;
+		$height_param = false;
+		if ( $use_params && \strpos( $src, '?' ) ) {
+			$url_params = \urldecode( $this->parse_url( $src, PHP_URL_QUERY ) );
+			if ( $url_params && false !== \strpos( $url_params, 'resize=' ) ) {
+				\preg_match( '/resize=(\d+),(\d+)/', $url_params, $resize_matches );
+				if ( \is_array( $resize_matches ) && ! empty( $resize_matches[1] ) && ! empty( $resize_matches[2] ) ) {
+					$width_param  = (int) $resize_matches[1];
+					$height_param = (int) $resize_matches[2];
+				}
+			} elseif ( false !== \strpos( $url_params, 'fit=' ) ) {
+				\preg_match( '/fit=(\d+),(\d+)/', $url_params, $fit_matches );
+				if ( \is_array( $fit_matches ) && ! empty( $fit_matches[1] ) && ! empty( $fit_matches[2] ) ) {
+					$width_param  = (int) $fit_matches[1];
+					$height_param = (int) $fit_matches[2];
+				}
+			}
+		}
+		if ( \preg_match( '#-(\d+)x(\d+)(@2x)?\.(?:' . \implode( '|', $this->extensions ) . '){1}(?:\?.+)?$#i', $src, $width_height_string ) ) {
+			$width  = (int) $width_height_string[1];
+			$height = (int) $width_height_string[2];
+
+			if ( \strpos( $src, '@2x' ) ) {
+				$width  = 2 * $width;
+				$height = 2 * $height;
+			}
+			if ( $width && $height ) {
+				if ( $width_param && $width_param < $width ) {
+					$width = $width_param;
+				}
+				if ( $height_param && $height_param < $height ) {
+					$height = $height_param;
+				}
+				$this->debug_message( "found w$width h$height" );
+				return array( $width, $height );
+			}
+		}
+		return array( $width_param, $height_param ); // These may be false, unless URL parameters were found.
+	}
+
+	/**
+	 * Get dimensions of a file from the URL.
+	 *
+	 * @param string $url The URL of the image.
+	 * @param bool   $read_file Whether to read dimensions from the image file itself if they cannot be determined from the URL. Optional.Default true.
+	 * @return array The width and height, in pixels.
+	 */
+	public function get_image_dimensions_by_url( $url, $read_file = true ) {
+		$this->debug_message( '<b>' . __METHOD__ . '()</b>' );
+		$this->debug_message( "getting dimensions for $url" );
+
+		list( $width, $height ) = $this->get_dimensions_from_filename( $url, ! empty( $this->parsing_exactdn ) );
+		if ( $read_file && ( empty( $width ) || empty( $height ) ) ) {
+			// Couldn't get it from the URL directly, see if we can get the actual filename.
+			$file = false;
+			if ( $this->allowed_urls && $this->allowed_domains ) {
+				$file = $this->cdn_to_local( $url );
+			}
+			if ( ! $file ) {
+				$file = $this->url_to_path_exists( $url );
+			}
+			if ( $file && $this->is_file( $file ) ) {
+				list( $width, $height ) = $this->getimagesize( $file );
+			}
+		}
+		$width  = $width && \is_numeric( $width ) ? (int) $width : false;
+		$height = $height && \is_numeric( $height ) ? (int) $height : false;
+
+		return array( $width, $height );
+	}
+
+	/**
+	 * Get CSS background-image URLs.
+	 *
+	 * @param string $attribute An element's style attribute. Do not pass a full HTML element.
+	 * @return array An array containing URL(s) from the background/background-image property.
+	 */
+	public function get_background_image_urls( $attribute ) {
+		$urls = array();
+		if ( empty( $attribute ) || ! \is_string( $attribute ) ) {
+			return $urls;
+		}
+		if ( ( false !== \strpos( $attribute, 'background:' ) || false !== \strpos( $attribute, 'background-image:' ) ) && false !== \strpos( $attribute, 'url(' ) ) {
+			if ( \preg_match_all( '#url\((?P<bg_url>[^)]+)\)#', $attribute, $prop_matches ) ) {
+				if ( $this->is_iterable( $prop_matches['bg_url'] ) ) {
+					foreach ( $prop_matches['bg_url'] as $url ) {
+						$urls[] = \trim( \html_entity_decode( $url, ENT_QUOTES | ENT_HTML5 ), "'\"\t\n\r " );
+					}
+				}
+			}
+		}
+		return $urls;
+	}
+
+	/**
+	 * Get CSS background-image rules from a CSS string.
+	 *
+	 * @param string $css The CSS code containing potential background images.
+	 * @return array The URLs with background/background-image properties.
+	 */
+	public function get_background_images( $css ) {
+		if ( ( \str_contains( $css, 'background:' ) || \str_contains( $css, 'background-image:' ) ) && \str_contains( $css, 'url(' ) ) {
+			if ( \preg_match_all( '#background(-image)?:\s*?[^;}]*?url\([^)]+\)[^;}]*#', $css, $matches ) ) {
+				return $matches[0];
+			}
+		}
+		return array();
+	}
+
+	/**
+	 * Remove the background image URL from a style attribute.
+	 *
+	 * @param string $attribute The element's style attribute to modify.
+	 * @return string The style attribute with any image url removed.
+	 */
+	public function remove_background_image( $attribute ) {
+		if ( \str_contains( $attribute, 'background:' ) && false !== \strpos( $attribute, 'url(' ) ) {
+			$new_attribute = \preg_replace( '#\s?url\([^)]+\)#', '', $attribute );
+			if ( $new_attribute !== $attribute ) {
+				return $new_attribute;
+			}
+		}
+		if ( \str_contains( $attribute, 'background-image:' ) && false !== \strpos( $attribute, 'url(' ) ) {
+			$new_attribute = \preg_replace( '#background-image:\s*(,?\s*url\([^)]+\))+;?\s*#', '', $attribute );
+			if ( $new_attribute !== $attribute ) {
+				$new_attribute = \preg_replace( '#background-image:\s*;?\s*$#', '', $new_attribute );
+				return $new_attribute;
+			}
+		}
+		if ( \str_contains( $attribute, 'background-image:' ) && false !== \strpos( $attribute, 'url(' ) ) {
+			$new_attribute = \preg_replace( '#(,?\s*url\([^)]+\))+#', '', $attribute );
+			if ( $new_attribute !== $attribute ) {
+				$new_attribute = \preg_replace( '#background-image:\s*;?\s*$#', '', $new_attribute );
+				return $new_attribute;
+			}
+		}
+		return $attribute;
+	}
+}

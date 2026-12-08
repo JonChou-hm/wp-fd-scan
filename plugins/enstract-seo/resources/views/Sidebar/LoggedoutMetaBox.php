@@ -1,0 +1,1 @@
+<p>Thank you for installing Enstract. Before you can use the plugin we need you to <a href="admin.php?page=enstract#/login">create an account</a> and/or <a href="admin.php?page=enstract#/login">login</a>. With “Create an account”</p>

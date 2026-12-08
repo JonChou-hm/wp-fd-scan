@@ -1,0 +1,68 @@
+<?php
+
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace WPBitsBlockStudio\Vendor\Twig\Node\Expression\Test;
+
+use WPBitsBlockStudio\Vendor\Twig\Attribute\FirstClassTwigCallableReady;
+use WPBitsBlockStudio\Vendor\Twig\Compiler;
+use WPBitsBlockStudio\Vendor\Twig\Error\SyntaxError;
+use WPBitsBlockStudio\Vendor\Twig\Node\Expression\AbstractExpression;
+use WPBitsBlockStudio\Vendor\Twig\Node\Expression\SupportDefinedTestInterface;
+use WPBitsBlockStudio\Vendor\Twig\Node\Expression\TestExpression;
+use WPBitsBlockStudio\Vendor\Twig\Node\Node;
+use WPBitsBlockStudio\Vendor\Twig\TwigTest;
+
+/**
+ * Checks if a variable is defined in the current context.
+ *
+ *    {# defined works with variable names and variable attributes #}
+ *    {% if foo is defined %}
+ *        {# ... #}
+ *    {% endif %}
+ *
+ * @author Fabien Potencier <fabien@symfony.com>
+ */
+class DefinedTest extends TestExpression
+{
+    /**
+     * @param AbstractExpression $node
+     */
+    #[FirstClassTwigCallableReady]
+    public function __construct(Node $node, TwigTest|string $name, ?Node $arguments, int $lineno)
+    {
+        if (!$node instanceof AbstractExpression) {
+            wpbs_vendortrigger_deprecation('twig/twig', '3.15', 'Not passing a "%s" instance to the "node" argument of "%s" is deprecated ("%s" given).', AbstractExpression::class, static::class, $node::class);
+        }
+
+        if (!$node instanceof SupportDefinedTestInterface) {
+            throw new SyntaxError('The "defined" test only works with simple variables.', $lineno);
+        }
+
+        $node->enableDefinedTest();
+
+        if (\is_string($name) && 'defined' !== $name) {
+            wpbs_vendortrigger_deprecation('twig/twig', '3.12', 'Creating a "DefinedTest" instance with a test name that is not "defined" is deprecated.');
+        }
+
+        parent::__construct($node, $name, $arguments, $lineno);
+    }
+
+    public function compile(Compiler $compiler): void
+    {
+        $compiler->subcompile($this->getNode('node'));
+    }
+
+    public function getStringCoercedChildNames(): array
+    {
+        // the `defined` test does not coerce its node to string (it only inspects existence)
+        return [];
+    }
+}

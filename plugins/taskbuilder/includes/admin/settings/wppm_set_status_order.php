@@ -1,0 +1,23 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+  exit; // Exit if accessed directly
+}
+
+global $current_user, $wpdb, $wppmfunction;
+if (!($current_user->ID && $current_user->has_cap('manage_options') || ($current_user->ID && $current_user->has_cap('wppm_admin')))) {exit;}
+if ( check_ajax_referer( 'wppm_set_status_order', '_ajax_nonce', false ) != 1 ) {
+  wp_send_json_error( 'Unauthorised request!', 401 );
+}
+$load_orders = isset($_POST) && isset($_POST['load_orders']) ? $wppmfunction->sanitize_array($_POST['load_orders']) : array();
+$statuses = $wpdb->get_results( "SELECT id FROM {$wpdb->prefix}wppm_project_statuses");
+if (is_array($load_orders)) {
+    foreach($load_orders as $key=>$val){
+      $result = $wpdb->query("UPDATE ".$wpdb->prefix."wppm_project_statuses SET load_order='".esc_sql($val)."' WHERE id='".esc_sql($key)."'" );
+    }
+}
+do_action('wppm_after_set_project_status_order', $load_orders); do_action('wppm_after_settings_updated', 'project_statuses');
+echo wp_json_encode( array(
+		'sucess_status' => 1,
+		'messege'        => esc_html__( 'Status order saved.', 'taskbuilder' ),
+) );
+wp_die();

@@ -1,0 +1,97 @@
+<?php
+/**
+ * WooCommerce Blocks checkout integration for CheckoutPay.
+ *
+ * @package COPN
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+use Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType;
+
+/**
+ * Registers CheckoutPay on block-based checkout pages.
+ */
+final class Copn_Blocks extends AbstractPaymentMethodType
+{
+    /**
+     * Payment method ID (must match Copn_Gateway::$id).
+     *
+     * @var string
+     */
+    protected $name = 'checkoutpay';
+
+    /**
+     * @var Copn_Gateway|null
+     */
+    private $gateway;
+
+    /**
+     * {@inheritdoc}
+     */
+    public function initialize()
+    {
+        $this->settings = get_option('woocommerce_checkoutpay_settings', array());
+
+        if (function_exists('WC') && WC()->payment_gateways) {
+            $gateways = WC()->payment_gateways->payment_gateways();
+            $this->gateway = isset($gateways['checkoutpay']) ? $gateways['checkoutpay'] : null;
+        }
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function is_active()
+    {
+        return $this->gateway instanceof Copn_Gateway && $this->gateway->is_available();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function get_payment_method_script_handles()
+    {
+        $script_path = COPN_PLUGIN_DIR . 'assets/js/copn-blocks.js';
+        $script_url = COPN_PLUGIN_URL . 'assets/js/copn-blocks.js';
+
+        wp_register_script(
+            'copn-blocks',
+            $script_url,
+            array(
+                'wc-blocks-registry',
+                'wc-settings',
+                'wp-element',
+                'wp-html-entities',
+            ),
+            file_exists($script_path) ? (string) filemtime($script_path) : COPN_VERSION,
+            true
+        );
+
+        return array('copn-blocks');
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function get_payment_method_data()
+    {
+        $title = $this->get_setting('title');
+        if ($title === '') {
+            $title = __('CheckoutPay', 'copn-payment-gateway');
+        }
+
+        $description = $this->get_setting('description');
+        if ($description === '') {
+            $description = __('Pay securely via bank transfer using CheckoutPay.', 'copn-payment-gateway');
+        }
+
+        return array(
+            'title' => $title,
+            'description' => $description,
+            'supports' => $this->gateway ? array_filter((array) $this->gateway->supports) : array('products'),
+        );
+    }
+}

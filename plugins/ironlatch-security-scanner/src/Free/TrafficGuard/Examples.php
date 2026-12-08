@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AmazingPlugins\Security\Free\TrafficGuard;
+
+defined( 'ABSPATH' ) || exit;
+
+/** Recommended traffic-list lines. Each line already fits the list rules. */
+final class Examples {
+	/**
+	 * @return list<string>
+	 */
+	public static function hostnames(): array {
+		return array(
+			'semalt.com',
+			'buttons-for-website.com',
+			'darodar.com',
+			'priceg.com',
+			'kambasoft.com',
+			'videosprofitnetwork.com',
+			'ranksonic.info',
+			'ilovevitaly.com',
+		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	public static function agents(): array {
+		return array(
+			'sqlmap',
+			'Nmap Scripting Engine',
+			'masscan',
+			'Nikto',
+			'WPScan',
+			'ZmEu',
+		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	public static function referrers(): array {
+		return array(
+			'http://semalt.com/',
+			'https://semalt.com/',
+			'http://www.semalt.com/',
+			'http://buttons-for-website.com/',
+			'http://darodar.com/',
+			'http://priceg.com/',
+			'http://kambasoft.com/',
+			'http://videosprofitnetwork.com/',
+		);
+	}
+}

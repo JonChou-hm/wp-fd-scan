@@ -1,0 +1,984 @@
+<?php
+/**
+ * Manages RSVP related functionality for events.
+ *
+ * This class is responsible for handling all operations related to RSVPs for events, including
+ * retrieving RSVP information, saving RSVPs, checking attending limits, and more.
+ *
+ * @package GatherPress\Core\Rsvp
+ * @since 0.27.0
+ */
+
+namespace GatherPress\Core\Rsvp;
+
+use GatherPress\Core\Rsvp\Response\Collection;
+use GatherPress\Core\Rsvp\Response\Serializer;
+
+// Exit if accessed directly.
+defined( 'ABSPATH' ) || exit; // @codeCoverageIgnore
+
+use GatherPress\Core\Rsvp\Response\Data;
+use GatherPress\Core\Rsvp\Response\Identity;
+use GatherPress\Core\Rsvp\Response\Identity_Type;
+use GatherPress\Core\Rsvp\Response\Intent;
+use GatherPress\Core\Rsvp\Response\Provider_Registry;
+use GatherPress\Core\Rsvp\Response\State;
+use GatherPress\Core\Rsvp\Response\Status;
+use GatherPress\Core\Rsvp\Response\Provider\Base as Provider;
+use GatherPress\Core\Settings;
+use GatherPress\Core\Settings\Roles;
+use WP_Comment;
+use WP_Post;
+
+/**
+ * Class Rsvp.
+ *
+ * Manages RSVP functionality for events, including response status tracking and limits.
+ *
+ * @since 0.34.0
+ *
+ * @phpstan-type RsvpRecord array{
+ *     name: string,
+ *     photo: string|null,
+ *     profile: string|null,
+ *     status: string,
+ *     guests: int,
+ *     anonymous: bool,
+ *     timestamp: string,
+ *     provider: string,
+ *     identifier: int|string,
+ *     role: string,
+ *     comment_id: int,
+ *     post_id: int,
+ *     user_id: int,
+ *     commentId: int,
+ *     postId: int,
+ *     userId: int
+ * }
+ * @phpstan-type RsvpSaveDefault array{
+ *     comment_id: int,
+ *     post_id: int,
+ *     user_id: int,
+ *     timestamp: string,
+ *     status: string,
+ *     guests: int,
+ *     anonymous: int
+ * }
+ * @phpstan-type RsvpResponseGroup array{records: array<int, RsvpRecord>, count: int}
+ */
+final class Rsvp {
+
+	/**
+	 * Capability required to manage RSVPs.
+	 *
+	 * @since 0.34.0
+	 * @var string
+	 */
+	public const CAPABILITY = 'moderate_comments';
+
+	/**
+	 * Comment type for RSVPs.
+	 *
+	 * @since 0.34.0
+	 * @var string $COMMENT_TYPE
+	 */
+	public const COMMENT_TYPE = 'gatherpress_rsvp';
+
+	/**
+	 * Post type support that lets a post type take RSVPs.
+	 *
+	 * @since 0.36.0
+	 * @var string
+	 */
+	public const SUPPORT = 'gatherpress-rsvp';
+
+	/**
+	 * Comment meta key flagging a response as anonymous.
+	 *
+	 * @since 0.35.1
+	 * @var string
+	 */
+	public const ANONYMOUS_META_KEY = 'gatherpress_rsvp_anonymous';
+
+	/**
+	 * Default response for calling the save function.
+	 *
+	 * @since 0.35.0
+	 * @var RsvpSaveDefault
+	 */
+	private const DEFAULT_SAVE_RESPONSE = array(
+		'comment_id' => 0,
+		'post_id'    => 0,
+		'user_id'    => 0,
+		'timestamp'  => '0000-00-00 00:00:00',
+		'status'     => 'no_status',
+		'guests'     => 0,
+		'anonymous'  => 0,
+	);
+
+	/**
+	 * The maximum limit for attendees for this Event (including guests).
+	 *
+	 * @since 0.34.0
+	 * @var int Represents the maximum number of attendees allowed for an event.
+	 */
+	protected int $capacity;
+
+	/**
+	 * The event post object associated with this RSVP instance.
+	 *
+	 * @since 0.34.0
+	 * @var WP_Post|null Null when the instance wraps an invalid post ID.
+	 */
+	protected readonly ?WP_Post $post;
+
+	/**
+	 * Storage for RSVP Responses for this event.
+	 *
+	 * @var Storage
+	 */
+	protected readonly Storage $storage;
+
+	/**
+	 * Lock that serializes capacity changes for this event.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @var Lock
+	 */
+	protected readonly Lock $lock;
+
+	/**
+	 * List of all RSVP providers.
+	 *
+	 * @var Provider[]
+	 */
+	protected readonly array $providers;
+
+	/**
+	 * Request based cache for whether the attending limit is reached.
+	 *
+	 * @var boolean
+	 */
+	protected $attending_limit_reached = false;
+
+	/**
+	 *
+	 * Rsvp Constructor.
+	 *
+	 * Initializes an RSVP instance for a specific event.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param int $post_id The event post ID.
+	 */
+	public function __construct( int $post_id ) {
+		$this->post      = get_post( $post_id );
+		$this->storage   = new Storage( $post_id );
+		$this->lock      = new Lock( $post_id );
+		$this->capacity  = (int) get_post_meta( $post_id, 'gatherpress_capacity', true );
+		$this->providers = Provider_Registry::get_instance()->get_all();
+	}
+
+	/**
+	 * Checks whether a comment ID or object is an RSVP comment.
+	 *
+	 * @since 0.36.0
+	 *
+	 * @param int|WP_Comment $comment Comment ID or comment object.
+	 *
+	 * @return bool True if the comment exists and has the RSVP comment type, false otherwise.
+	 */
+	public static function is_comment_type( int|WP_Comment $comment ): bool {
+		// Only resolve IDs: passing an object back through get_comment() would
+		// re-fire the get_comment filter these callers run from and recurse.
+		// get_comment( 0 ) also falls back to the global comment, so guard that.
+		if ( ! $comment instanceof WP_Comment ) {
+			$comment = $comment > 0 ? get_comment( $comment ) : null;
+		}
+
+		return $comment instanceof WP_Comment && self::COMMENT_TYPE === $comment->comment_type;
+	}
+
+	/**
+	 * Get RSVP information for a user and an event.
+	 *
+	 * This method retrieves RSVP information for a specific user and event, including the RSVP entry's ID,
+	 * associated post ID, user ID, timestamp, RSVP status ('attending', 'not_attending', or 'waiting_list'),
+	 * and the number of guests accompanying the user. If no RSVP information is found for the user and event,
+	 * default values are provided.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param mixed $identifier The identifier of the RSVP.
+	 *
+	 * @return RsvpRecord|null An array containing RSVP information.
+	 */
+	public function get( $identifier ): array|null {
+		$identity = $this->resolve_identity( $identifier );
+
+		if ( null === $identity ) {
+			return null;
+		}
+
+		$provider = $this->resolve_provider( $identity );
+		$state    = $this->storage->get( $identity, $provider );
+
+		return $state ? Serializer::to_array( $state ) : null;
+	}
+
+	/**
+	 * Get RSVP information for a user and an event.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param mixed $identifier The identifier of the RSVP.
+	 *
+	 * @return State|null An array containing RSVP information.
+	 */
+	public function find( $identifier ): State|null {
+		$identity = $this->resolve_identity( $identifier );
+
+		if ( null === $identity ) {
+			return null;
+		}
+
+		$provider = $this->resolve_provider( $identity );
+		$state    = $this->storage->get( $identity, $provider );
+
+		return $state;
+	}
+
+	/**
+	 * Writes an explicit enabled value on first save, based on the active RSVP mode.
+	 *
+	 * Ensures that programmatically created events (e.g. via WP-CLI or imports)
+	 * carry predictable meta regardless of which mode was active at creation time:
+	 * - `enabled`: writes meta = 1 so switching to a per-event mode later is safe.
+	 * - `per_event_enabled`: writes meta = 1 (default-on intent).
+	 * - `per_event_disabled`: writes meta = 0 (default-off intent).
+	 * - `disabled`: no meta is written.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @return void
+	 */
+	public function initialize_enabled(): void {
+		$post_id   = $this->post->ID ?? 0;
+		$rsvp_mode = Settings::get_instance()->get( 'rsvp_mode' );
+
+		if ( 'disabled' === $rsvp_mode ) {
+			return;
+		}
+
+		if ( ! post_type_supports( (string) get_post_type( $post_id ), self::SUPPORT ) ) {
+			return;
+		}
+
+		// Only write if meta has never been explicitly set.
+		if ( '' !== get_post_meta( $post_id, 'gatherpress_enable_rsvp', true ) ) {
+			return;
+		}
+
+		$default_value = ( 'per_event_disabled' === $rsvp_mode ) ? 0 : 1;
+		update_post_meta( $post_id, 'gatherpress_enable_rsvp', $default_value );
+	}
+
+	/**
+	 * Saves a user's RSVP status for an event.
+	 *
+	 * Allows assigning one of the specified RSVP statuses to a user for an event. The user can be marked
+	 * as 'attending', 'not_attending', or placed on a 'waiting_list'. Additionally, users can specify
+	 * the number of guests they plan to bring along and whether their RSVP should be considered anonymous.
+	 * This method updates the database accordingly to reflect the new RSVP status.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param int|string $identifier      Identifier of the person whose RSVP status is being updated.
+	 * @param string     $status          The new RSVP status for the user. Acceptable values are 'attending',
+	 *                                    'not_attending', or 'waiting_list'.
+	 * @param int        $anonymous       Optional. Whether the RSVP is to be marked as anonymous.
+	 *                                    Accepts 1 for true (anonymous) and 0 for false (not anonymous). Default 0.
+	 * @param int        $guests          Optional. The number of guests the user plans to bring along. Default 0.
+	 *
+	 * @return RsvpRecord|RsvpSaveDefault Associative array containing the event ID ('post_id'),
+	 *                                    user ID ('user_id'), RSVP timestamp ('timestamp'), RSVP status ('status'),
+	 *                                    number of guests ('guests'), and anonymity flag ('anonymous'). Returns a
+	 *                                    default array with 'post_id' and 'user_id' set to 0, 'timestamp' to
+	 *                                    '0000-00-00 00:00:00', 'status' to 'no_status', 'guests' to 0, and
+	 *                                    'anonymous' to 0 if the post ID or user identifier is not valid, or if the
+	 *                                    status is not one of the acceptable values. If the attending limit is
+	 *                                    reached, 'status' may be automatically set to 'waiting_list', and 'guests'
+	 *                                    to 0, depending on the context.
+	 */
+	public function save(
+		mixed $identifier,
+		string $status,
+		int $anonymous = 0,
+		int $guests = 0,
+	): array {
+		$identity = $this->resolve_identity( $identifier );
+
+		if ( null === $identity ) {
+			return self::DEFAULT_SAVE_RESPONSE;
+		}
+
+		$provider = $this->resolve_provider( $identity );
+
+		// No provider handles this identity type, so there is no response to record.
+		if ( null === $provider ) {
+			return self::DEFAULT_SAVE_RESPONSE;
+		}
+
+		$status = Status::try_from( $status );
+		$data   = new Data( $identity, $status, $guests, (bool) $anonymous );
+		$intent = new Intent( $data, $provider );
+		$state  = $this->process( $intent );
+		$post   = $this->post;
+
+		if ( null === $state || null === $post ) {
+			return self::DEFAULT_SAVE_RESPONSE;
+		}
+
+		Cache::delete( $post->ID );
+
+		return Serializer::to_array( $state );
+	}
+
+	/**
+	 * Process an RSVP request.
+	 *
+	 * @since 0.35.0
+	 *
+	 * @param Intent $intent The RSVP response/intent to save.
+	 *
+	 * @return State|null
+	 */
+	public function process( Intent $intent ): State|null {
+		// If no valid event or RSVP is disabled for this event return empty default response.
+		if ( 1 > ( $this->post->ID ?? 0 ) || ! $this->is_enabled() ) {
+			return null;
+		}
+
+		// The count the business rules read must not change before the save.
+		return $this->lock->run( fn(): ?State => $this->process_locked( $intent ) );
+	}
+
+	/**
+	 * Process an RSVP request while holding the event's lock.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @param Intent $intent The RSVP response/intent to save.
+	 *
+	 * @return State|null
+	 */
+	private function process_locked( Intent $intent ): ?State {
+		$post_id = $this->post->ID ?? 0;
+
+		// Get current/prior RSVP response.
+		$current_response = $this->storage->get( $intent->data->identity, $intent->provider );
+
+		// Apply business logic for RSVP requests.
+		$intent = $this->constrain_rsvp_intent( $intent, $current_response );
+
+		// Persist RSVP comment: Create new RSVP-comment, Update existing one, or delete on invalid status.
+		$state = $this->storage->save(
+			$intent,
+			$current_response ? (int) $current_response->comment->comment_ID : null
+		);
+
+		// The next request to take the lock counts from the saved responses.
+		Cache::delete( $post_id );
+
+		if ( is_bool( $state ) ) {
+			return null;
+		}
+
+		if ( ! $this->attending_limit_reached ) {
+			$this->check_waiting_list();
+		}
+
+		return $state;
+	}
+
+	/**
+	 * Promote pending RSVPs from the waiting list to attending up to the attendance limit.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @return int Number of RSVPs promoted from the waiting list.
+	 */
+	public function check_waiting_list(): int {
+		// The free spots must not change while they are filled.
+		return (int) $this->lock->run( fn(): int => $this->promote_waiting_list() );
+	}
+
+	/**
+	 * Promote pending RSVPs from the waiting list while holding the event's lock.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @return int Number of RSVPs promoted from the waiting list.
+	 */
+	private function promote_waiting_list(): int {
+		$states    = $this->storage->all();
+		$responses = new Collection( $states );
+		$post_id   = $this->post instanceof WP_Post ? $this->post->ID : 0;
+
+		// If no RSVP responses are on the waiting list, quit.
+		if ( ! $responses->has_waiting_list() ) {
+			return 0;
+		}
+
+		$waiting_list = $responses->waiting_list();
+
+		// If there is no attendance limit, promote all from waiting list to attending.
+		if ( 0 === $this->capacity ) {
+			$promoted_count = 0;
+
+			foreach ( $waiting_list as $state ) {
+				$state = $this->storage->save( Intent::attend( $state ), (int) $state->comment->comment_ID );
+
+				if ( $state instanceof State ) {
+					++$promoted_count;
+
+					/**
+					 * Fires after an RSVP moves off the waiting list to attending.
+					 *
+					 * Lets a site act on the freed spot, for example to tell the
+					 * attendee. GatherPress queues a confirmation email here.
+					 *
+					 * @since 0.37.0
+					 *
+					 * @param int   $post_id Event post ID.
+					 * @param State $state   The promoted RSVP.
+					 */
+					do_action( 'gatherpress_rsvp_waiting_list_promoted', $post_id, $state );
+				}
+			}
+
+			Cache::delete( $post_id );
+
+			return $promoted_count;
+		}
+
+		$remaining_spots = $this->capacity - $this->count_attendees();
+
+		// No free spots left.
+		if ( $remaining_spots <= 0 ) {
+			return 0;
+		}
+
+		// If there is room, promote as many as possible. Promotion is keyed
+		// by comment ID via the storage, so Open RSVP attendees (userId 0)
+		// promote correctly — the identifier resolution develop needed for
+		// #1771 does not apply to this design.
+		$promoted_count = 0;
+
+		// Walk the queue itself rather than counting off free spots: the two are
+		// different quantities, and indexing the list by the spot count either
+		// ran off the end of a short queue or stopped before a long one had
+		// filled the room.
+		foreach ( $waiting_list as $state ) {
+			if ( $remaining_spots <= 0 ) {
+				break;
+			}
+
+			// A party larger than the free spots keeps its place for the next opening.
+			if ( $state->get_attendee_count() > $remaining_spots ) {
+				continue;
+			}
+
+			$state = $this->storage->save( Intent::attend( $state ), (int) $state->comment->comment_ID );
+
+			if ( $state instanceof State ) {
+				++$promoted_count;
+				$remaining_spots -= $state->get_attendee_count();
+
+				/** This action is documented in includes/core/classes/rsvp/class-rsvp.php */
+				do_action( 'gatherpress_rsvp_waiting_list_promoted', $post_id, $state );
+			}
+		}
+
+		Cache::delete( $post_id );
+
+		return $promoted_count;
+	}
+
+	/**
+	 * Moves an approved, attending RSVP to the waiting list when it puts the event over capacity.
+	 *
+	 * An RSVP that waits for approval does not count toward capacity, so the
+	 * event may have filled up by the time it is approved. A pending RSVP is
+	 * left alone until then.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @param int $comment_id The RSVP comment ID.
+	 *
+	 * @return bool True when the RSVP moved to the waiting list.
+	 */
+	public function enforce_capacity( int $comment_id ): bool {
+		if (
+			empty( $this->capacity ) ||
+			'1' !== (string) get_comment( $comment_id )?->comment_approved
+		) {
+			return false;
+		}
+
+		// Two approvals at once must not both read a count that includes the other.
+		return (bool) $this->lock->run(
+			fn(): bool => $this->enforce_capacity_locked( $comment_id ),
+			fn(): bool => $this->fall_back_to_waiting_list( $comment_id )
+		);
+	}
+
+	/**
+	 * Moves an attending RSVP to the waiting list when its capacity check cannot run, then fills any free spot.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @param int $comment_id The RSVP comment ID.
+	 *
+	 * @return bool True when the RSVP moved to the waiting list.
+	 */
+	private function fall_back_to_waiting_list( int $comment_id ): bool {
+		$moved = $this->move_to_waiting_list( $comment_id );
+
+		// Another request may have left a spot open at the same time.
+		$this->check_waiting_list();
+
+		return $moved;
+	}
+
+	/**
+	 * Moves an attending RSVP to the waiting list.
+	 *
+	 * Also used when the attendee count cannot be checked safely: the waiting
+	 * list never overbooks the event, and the next promotion fills any free spot.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @param int $comment_id The RSVP comment ID.
+	 *
+	 * @return bool True when the RSVP moved to the waiting list.
+	 */
+	private function move_to_waiting_list( int $comment_id ): bool {
+		if ( ! is_object_in_term( $comment_id, Status::TAXONOMY, Status::ATTENDING->value ) ) {
+			return false;
+		}
+
+		wp_set_object_terms( $comment_id, Status::WAITING_LIST->value, Status::TAXONOMY );
+		Cache::delete( $this->post->ID ?? 0 );
+
+		return true;
+	}
+
+	/**
+	 * Moves an attending RSVP to the waiting list while holding the event's lock.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @param int $comment_id The RSVP comment ID.
+	 *
+	 * @return bool True when the RSVP moved to the waiting list.
+	 */
+	private function enforce_capacity_locked( int $comment_id ): bool {
+		if ( ! is_object_in_term( $comment_id, Status::TAXONOMY, Status::ATTENDING->value ) ) {
+			return false;
+		}
+
+		return $this->count_attendees() > $this->capacity && $this->move_to_waiting_list( $comment_id );
+	}
+
+	/**
+	 * Counts the people attending the event, guests included.
+	 *
+	 * Counted from the comments themselves: an anonymous RSVP's identity is
+	 * withheld from a viewer who cannot manage RSVPs, so storage drops it.
+	 *
+	 * @since 0.37.0
+	 *
+	 * @return int The number of people attending.
+	 */
+	private function count_attendees(): int {
+		$attending = Query::get_instance()->get_rsvps(
+			array(
+				'post_id'   => $this->post->ID ?? 0,
+				'status'    => 'approve',
+				'fields'    => 'ids',
+				'tax_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+					array(
+						'taxonomy' => Status::TAXONOMY,
+						'field'    => 'slug',
+						'terms'    => Status::ATTENDING->value,
+					),
+				),
+			)
+		);
+		$count     = 0;
+
+		foreach ( $attending as $id ) {
+			$count += 1 + (int) get_comment_meta( (int) $id, 'gatherpress_rsvp_guests', true );
+		}
+
+		return $count;
+	}
+
+	/**
+	 * Determines whether RSVP is enabled for this event.
+	 *
+	 * A post type that does not declare `gatherpress-rsvp` never has RSVP
+	 * enabled, whatever the mode or the meta say. Beyond that: false when the
+	 * sitewide mode is `disabled`, true when the mode is `enabled` (every event
+	 * has RSVP). In per-event modes (`per_event_enabled` or
+	 * `per_event_disabled`), the `gatherpress_enable_rsvp` post meta is
+	 * consulted. An unset meta (empty string) falls back to the mode default:
+	 * `per_event_enabled` defaults to enabled, `per_event_disabled` defaults
+	 * to disabled.
+	 *
+	 * @since 0.35.0
+	 *
+	 * @return bool True if RSVP is enabled for this event, false otherwise.
+	 */
+	public function is_enabled(): bool {
+		$post_id   = $this->post->ID ?? 0;
+		$rsvp_mode = Settings::get_instance()->get( 'rsvp_mode' );
+
+		if (
+			'disabled' === $rsvp_mode
+			|| ! post_type_supports( (string) get_post_type( $post_id ), self::SUPPORT )
+		) {
+			return false;
+		}
+
+		if ( ! in_array( $rsvp_mode, array( 'per_event_enabled', 'per_event_disabled' ), true ) ) {
+			return true;
+		}
+
+		$meta = get_post_meta( $post_id, 'gatherpress_enable_rsvp', true );
+
+		// Empty meta falls back to the mode default.
+		if ( '' === $meta ) {
+			return 'per_event_enabled' === $rsvp_mode;
+		}
+
+		return '0' !== $meta;
+	}
+
+	/**
+	 * Determines whether Open RSVP (email/token, non-logged-in) is enabled for this event.
+	 *
+	 * Returns false immediately if the sitewide `enable_open_rsvp` setting is off.
+	 * When sitewide is on, consults the per-event `gatherpress_enable_open_rsvp` post meta.
+	 * An unset meta (empty string) is treated as enabled (the default).
+	 *
+	 * @since 0.35.0
+	 *
+	 * @return bool True if Open RSVP is enabled for this event, false otherwise.
+	 */
+	public function allows_open_rsvp(): bool {
+		$post_id = $this->post->ID ?? 0;
+
+		// Sitewide gate: if open RSVP is globally disabled, always return false.
+		if ( ! Settings::get_instance()->get( 'enable_open_rsvp' ) ) {
+			return false;
+		}
+
+		// Per-event override; stored as integer (1 = enabled, 0 = disabled).
+		$meta = get_post_meta( $post_id, 'gatherpress_enable_open_rsvp', true );
+
+		// Not explicitly set defaults to enabled.
+		if ( '' === $meta ) {
+			return true;
+		}
+
+		return '0' !== (string) $meta;
+	}
+
+	/**
+	 * Check if the attending limit has been reached for an event.
+	 *
+	 * This method determines whether the maximum response limit for the 'attending' status
+	 * has been reached for the event. It checks the current number of 'attending' responses
+	 * and compares it to the defined limit. It considers both the current response status
+	 * and the number of guests associated with that response.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param State|null $current_response The current response data including status and number of guests.
+	 *                                     Expected to have keys 'status' and 'guests', where 'status' is a
+	 *                                     string indicating the current response status (e.g., 'attending'),
+	 *                                     and 'guests' is an integer representing the number of guests.
+	 * @param int        $guests           The number of additional guests to consider in the limit calculation.
+	 *                                     Defaults to 0. This is used to adjust the total count based on any new
+	 *                                     guests being added as part of the current operation.
+	 * @return bool True if the 'attending' limit has been reached, false otherwise.
+	 */
+	public function attending_limit_reached( ?State $current_response, int $guests = 0 ): bool {
+		$responses  = $this->responses();
+		$user_count = 1;
+
+		if ( empty( $this->capacity ) ) {
+			return false;
+		}
+
+		// If the user record was previously attending adjust numbers to figure out new limit.
+		if ( $current_response && Status::ATTENDING === $current_response->data->status ) {
+			$guests    -= $current_response->data->guests;
+			$user_count = 0;
+		}
+
+		return (
+			! empty( $responses['attending'] ) &&
+			intval( $responses['attending']['count'] ) + $user_count + $guests > $this->capacity
+		);
+	}
+
+	/**
+	 * Get all responses for an event.
+	 *
+	 * This method retrieves and organizes information about responses for the event.
+	 * It provides an array with response details grouped by RSVP status ('attending', 'not_attending', 'waiting_list'),
+	 * along with counts and additional response data.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @return array<string, RsvpResponseGroup> Response records and counts keyed by 'all' and each RSVP status.
+	 */
+	public function responses(): array {
+		$post_id = $this->post->ID ?? 0;
+
+		// Serialized records vary by capability but the cache key does not, so
+		// only the public variant is cached; privileged viewers compute fresh.
+		// An unresolved event has no cache key of its own, so it computes fresh too.
+		$can_use_cache = 0 < $post_id && ! current_user_can( self::CAPABILITY );
+
+		if ( $can_use_cache ) {
+			$cached = Cache::get( $post_id );
+
+			if ( is_array( $cached ) ) {
+				return $cached;
+			}
+		}
+
+		$retval = array(
+			'all' => array(
+				'records' => array(),
+				'count'   => 0,
+			),
+		);
+
+		$states   = $this->storage->all();
+		$statuses = Status::values();
+
+		foreach ( $statuses as $status ) {
+			$retval[ $status ] = array(
+				'records' => array(),
+				'count'   => 0,
+			);
+		}
+
+		$total_guests = 0;
+		$records      = array();
+
+		foreach ( $states as $state ) {
+			$records[]     = Serializer::to_array( $state );
+			$total_guests += $state->data->guests;
+		}
+
+		usort( $records, array( $this, 'sort_by_role' ) );
+
+		$retval['all']['records'] = $records;
+		$retval['all']['count']   = count( $records ) + $total_guests;
+
+		foreach ( $statuses as $status ) {
+			$status_records = array_values(
+				array_filter(
+					$records,
+					static fn( array $record ) => $record['status'] === $status
+				)
+			);
+
+			$guest_count = array_sum(
+				array_map(
+					static fn( array $record ) => (int) $record['guests'],
+					$status_records
+				)
+			);
+
+			$retval[ $status ]['records'] = $status_records;
+			$retval[ $status ]['count']   = count( $status_records ) + $guest_count;
+		}
+
+		if ( $can_use_cache ) {
+			Cache::set( $post_id, $retval );
+		}
+
+		return $retval;
+	}
+
+	/**
+	 * Sort responses by their role.
+	 *
+	 * This method compares two responses based on their user roles and returns
+	 * an integer (-1, 0, or 1) to determine their order in the sorted list.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param array<string, mixed> $first  The first response to compare in the sort.
+	 * @param array<string, mixed> $second The second response to compare in the sort.
+	 * @phpstan-param RsvpRecord $first
+	 * @phpstan-param RsvpRecord $second
+	 *
+	 * @return int An integer indicating the sorting order:
+	 *             -1 if $first should come before $second,
+	 *              0 if they have the same sorting order,
+	 *              1 if $first should come after $second.
+	 */
+	public function sort_by_role( array $first, array $second ): int {
+		$roles       = array_values(
+			array_map(
+				static function ( $role ) {
+					return $role['labels']['singular_name'];
+				},
+				Roles::get_instance()->get_user_roles()
+			)
+		);
+		$roles[]     = __( 'Member', 'gatherpress' );
+		$first_role  = array_search( $first['role'], $roles, true );
+		$second_role = array_search( $second['role'], $roles, true );
+
+		return ( $first_role > $second_role ) ? 1 : -1;
+	}
+
+	/**
+	 * Sort responses by their RSVP timestamp.
+	 *
+	 * This method compares two responses based on their RSVP timestamps and is used to sort responses
+	 * from the waiting list, with the earliest timestamp responses appearing first.
+	 *
+	 * @since 0.34.0
+	 *
+	 * @param array<string, mixed> $first  First response to compare in the sort.
+	 * @param array<string, mixed> $second Second response to compare in the sort.
+	 * @phpstan-param RsvpRecord $first
+	 * @phpstan-param RsvpRecord $second
+	 *
+	 * @return int Returns a negative number if the first response's timestamp is earlier,
+	 *             a positive number if the second response's timestamp is earlier,
+	 *             or 0 if both are equal.
+	 */
+	public function sort_by_timestamp( array $first, array $second ): int {
+		return strtotime( $first['timestamp'] ) <=> strtotime( $second['timestamp'] );
+	}
+
+	/**
+	 * Applies business rules to a request.
+	 *
+	 * @param Intent $intent            The new RSVP intent.
+	 * @param State  $current_response  The prior/current RSVP state.
+	 *
+	 * @return Intent
+	 */
+	private function constrain_rsvp_intent( Intent $intent, ?State $current_response ): Intent {
+		$post_id     = $this->post->ID ?? 0;
+		$guest_limit = intval( get_post_meta( $post_id, 'gatherpress_guest_limit', true ) );
+
+		$guests    = $intent->data->guests;
+		$anonymous = $intent->data->anonymous;
+		$status    = $intent->data->status;
+
+		if ( $guest_limit < $guests ) {
+			$guests = $guest_limit;
+		}
+
+		// Check if anonymous RSVP is enabled for this event.
+		$enable_anonymous_rsvp = get_post_meta( $post_id, 'gatherpress_enable_anonymous_rsvp', true );
+		if ( ! $enable_anonymous_rsvp ) {
+			$anonymous = false;
+		}
+
+		// Constrain based on prior/current response.
+		$limit_reached = $this->attending_limit_reached( $current_response, $intent->data->guests );
+
+		$this->attending_limit_reached = $limit_reached;
+
+		if ( $current_response && Status::ATTENDING === $intent->data->status && $limit_reached ) {
+			$guests = $current_response->data->guests;
+		}
+
+		// A first-time RSVP has no prior response, which counts as "not attending".
+		$old_status_is_not_attending = null === $current_response
+			|| Status::ATTENDING !== $current_response->data->status;
+
+		$desired_status_is_attending_or_waiting_list =
+			in_array( $intent->data->status, array( Status::ATTENDING, Status::WAITING_LIST ), true );
+
+		if (
+			$old_status_is_not_attending &&
+			$desired_status_is_attending_or_waiting_list &&
+			$limit_reached
+		) {
+			$status = Status::WAITING_LIST;
+		}
+
+		if ( Status::WAITING_LIST === $intent->data->status ) {
+			$guests = 0;
+		}
+
+		return new Intent(
+			new Data(
+				$intent->data->identity,
+				$status,
+				$guests,
+				$anonymous,
+				$intent->data->timestamp
+			),
+			$intent->provider
+		);
+	}
+
+	/**
+	 * Resolve identity.
+	 *
+	 * Only legacy functions should use this.
+	 *
+	 * @param string|int $identifier The Identifier.
+	 *
+	 * @return Identity|null
+	 */
+	private function resolve_identity( int|string $identifier ): ?Identity {
+		if ( is_string( $identifier ) && is_email( $identifier ) ) {
+			return new Identity( Identity_Type::EMAIL, $identifier );
+		}
+
+		if ( is_int( $identifier ) && get_user_by( 'id', $identifier ) ) {
+			return new Identity( Identity_Type::WP_USER_ID, $identifier );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Resolve provider.
+	 *
+	 * Only legacy functions should use this.
+	 *
+	 * @param Identity $identity The identity.
+	 *
+	 * @return Provider|null
+	 */
+	private function resolve_provider( Identity $identity ): ?Provider {
+		if ( Identity_Type::WP_USER_ID === $identity->type ) {
+			return $this->providers['user'];
+		}
+
+		if ( Identity_Type::EMAIL === $identity->type ) {
+			return $this->providers['email'];
+		}
+
+		return null;
+	}
+}
