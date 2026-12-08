@@ -1,0 +1,493 @@
+<?php
+
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+/* Finds similar pages.
+ * Finds search suggestions. */
+
+class ABJ_404_Solution_SpellChecker {
+
+	/** @var array<int, string> */
+	private array $separatingCharacters = array("-","_",".","~",'%20');
+
+    /** Same as above except without the period (.) because of the extension in the file name.
+	 * @var array<int, string> */
+	private array $separatingCharactersForImages = array("-","_","~",'%20');
+
+	const MAX_DIST = 2083;
+
+	const MAX_LIKELY_DISTANCE = 300;
+
+	const NGRAM_PREFILTER_THRESHOLD = 0.3;
+
+	const NGRAM_PREFILTER_MAX_CANDIDATES = 500;
+
+	const NGRAM_MIN_CACHE_ENTRIES = 50;
+
+	const NGRAM_SECONDARY_THRESHOLD = 0.4;
+
+	const NGRAM_SECONDARY_MAX_CANDIDATES = 100;
+
+	const NGRAM_MIN_COVERAGE_RATIO = 0.8;
+
+	const NGRAM_SECONDARY_MIN_CANDIDATES = 50;
+
+	private static ?self $instance = null;
+
+	/** @var ABJ_404_Solution_Functions */
+	private $f;
+
+	/** @var ABJ_404_Solution_PluginLogic */
+	private $logic;
+
+	/** @var ABJ_404_Solution_NotFoundResponseService|null */
+	private $notFoundResponse;
+
+	/** @var ABJ_404_Solution_ContentRepository */
+	private $contentRepository;
+
+	/** @var ABJ_404_Solution_Logging */
+	private $logger;
+
+	/** @var ABJ_404_Solution_SpellURLMatcher */
+	private $urlMatcher;
+
+	/** @var ABJ_404_Solution_SpellLevenshteinEngine */
+	private $levenshteinEngine;
+
+	/** @var ABJ_404_Solution_SpellCandidateFilter */
+	private $candidateFilter;
+
+	/** @var ABJ_404_Solution_SpellPostListeners */
+	private $postListeners;
+
+	/** @var ABJ_404_Solution_SuggestionPublisher */
+	private $suggestionPublisher;
+
+	/**
+	 * @param ABJ_404_Solution_SpellCheckerDependencies|null $deps
+	 */
+	public function __construct(?ABJ_404_Solution_SpellCheckerDependencies $deps = null) {
+		$deps = $deps ?? new ABJ_404_Solution_SpellCheckerDependencies();
+		$contentRepository = $deps->contentRepository;
+		$this->f = $deps->functions !== null ? $deps->functions : ABJ_404_Solution_ServiceLocator::get('functions');
+		$this->logic = $deps->pluginLogic !== null ? $deps->pluginLogic : ABJ_404_Solution_ServiceLocator::get('plugin_logic');
+		$resolvedNotFoundResponse = class_exists('ABJ_404_Solution_ServiceLocator')
+			? ABJ_404_Solution_ServiceLocator::optional('not_found_response') : null;
+		$this->notFoundResponse = $resolvedNotFoundResponse instanceof ABJ_404_Solution_NotFoundResponseService
+			? $resolvedNotFoundResponse : null;
+		$this->contentRepository = $contentRepository !== null ? $contentRepository : ABJ_404_Solution_ServiceLocator::get('content_repository');
+		$this->logger = $deps->logging !== null ? $deps->logging : ABJ_404_Solution_ServiceLocator::get('logging');
+		$permalinkCacheResolved = $deps->permalinkCache !== null ? $deps->permalinkCache : ABJ_404_Solution_ServiceLocator::get('permalink_cache');
+		$ngramFilterResolved = $deps->ngramFilter !== null ? $deps->ngramFilter : ABJ_404_Solution_ServiceLocator::get('ngram_filter');
+		$viewReadServiceResolved = $deps->viewReadService !== null ? $deps->viewReadService :
+			(is_object($contentRepository) && method_exists($contentRepository, 'getRedirectsWithRegEx') ? $contentRepository : ABJ_404_Solution_ServiceLocator::get('view_read_service'));
+
+		$options = ABJ_404_Solution_ServiceLocator::get('options_repository')->getOptions(true);
+		$custom404PageIDRaw =
+			(is_array($options) && isset($options['dest404page']) ?
+			$options['dest404page'] : null);
+		$custom404PageID = is_string($custom404PageIDRaw) ? $custom404PageIDRaw : (is_int($custom404PageIDRaw) ? (string)$custom404PageIDRaw : null);
+		$custom404PageIDResolved = null;
+		if ($this->notFoundResponse instanceof ABJ_404_Solution_NotFoundResponseService
+				&& $this->notFoundResponse->thereIsAUserSpecified404Page($custom404PageID)) {
+			$custom404PageIDResolved = $custom404PageID;
+		}
+
+		$this->urlMatcher = new ABJ_404_Solution_SpellURLMatcher(
+			$this->f, $this->logger, $this->contentRepository,
+			$viewReadServiceResolved, $custom404PageIDResolved
+		);
+
+		$this->postListeners = new ABJ_404_Solution_SpellPostListeners(
+			$this->f, $this->logger, $this->contentRepository,
+			$permalinkCacheResolved, $ngramFilterResolved
+		);
+
+		$this->levenshteinEngine = new ABJ_404_Solution_SpellLevenshteinEngine(
+			new ABJ_404_Solution_SpellLevenshteinEngineDependencies(
+				$this->f, $this->logic, $this->logger, $this->contentRepository,
+				$ngramFilterResolved, $this->urlMatcher, $this->separatingCharacters
+			)
+		);
+
+		$this->candidateFilter = new ABJ_404_Solution_SpellCandidateFilter(
+			$this->f, $this->logic, $this->logger, $this->contentRepository,
+			$this->urlMatcher, $this->levenshteinEngine, $this->postListeners,
+			$custom404PageIDResolved, $this->separatingCharacters, $this->separatingCharactersForImages
+		);
+
+		$this->suggestionPublisher = new ABJ_404_Solution_SuggestionPublisher($this->logger);
+	}
+
+	/**
+	 * Test seam (M105): install the cached singleton; pass null to clear it.
+	 * @param self|null $instance
+	 * @return void
+	 */
+	public static function setInstance($instance) {
+		self::$instance = $instance;
+	}
+
+	/**
+	 * Return the already-built singleton without resolving the container or
+	 * building a new one, so the `spell_checker` factory can honor a
+	 * test-installed override. Mirrors PluginLogic / Logging peekInstance().
+	 * @return self|null
+	 */
+	public static function peekInstance(): ?self {
+		return self::$instance;
+	}
+
+	public static function getInstance(): self {
+		if (self::$instance !== null) {
+			return self::$instance;
+		}
+
+		if (class_exists('ABJ_404_Solution_ServiceContainer')) {
+			$resolved = ABJ_404_Solution_ServiceContainer::safeGet('spell_checker');
+			if ($resolved instanceof self) {
+				self::$instance = $resolved;
+				return self::$instance;
+			}
+		}
+
+		self::$instance = new ABJ_404_Solution_SpellChecker();
+
+		return self::$instance;
+	}
+
+	public function enablePerformanceCounters(bool $enable = true): void {
+		$this->levenshteinEngine->enablePerformanceCounters($enable);
+	}
+
+	public function setSkipNgramGate4(bool $skip = true): void {
+		$this->levenshteinEngine->setSkipNgramGate4($skip);
+	}
+
+	public function resetPerformanceCounters(): void {
+		$this->levenshteinEngine->resetPerformanceCounters();
+	}
+
+	/**
+	 * @return array{levenshtein_calls: int, pages_considered: int, efficiency_percent: float}
+	 */
+	public function getPerformanceCounters(): array {
+		return $this->levenshteinEngine->getPerformanceCounters();
+	}
+
+	/** @return array<string, mixed>|null */
+	function getPermalinkUsingRegEx(string $requestedURL, $options = null, ?callable $isServable = null) {
+		return $this->urlMatcher->getPermalinkUsingRegEx($requestedURL, $options, $isServable);
+	}
+
+	/** @return array<string, mixed>|null */
+	function getPermalinkUsingSlug(string $requestedURL) {
+		return $this->urlMatcher->getPermalinkUsingSlug($requestedURL);
+	}
+
+	function requestIsForAnImage(string $requestedURL): bool {
+		return $this->urlMatcher->requestIsForAnImage($requestedURL);
+	}
+
+	/** @return array<int, array<string, mixed>> */
+	function getOnlyIDandTermID(array $rowsAsObject): array {
+		return $this->urlMatcher->getOnlyIDandTermID($rowsAsObject);
+	}
+
+	/** @return array<int|string, mixed> */
+	function getFromPermalinkCache(string $requestedURL, ?ABJ_404_Solution_SpellingMatchScope $scope = null): array {
+		return $this->urlMatcher->getFromPermalinkCache($requestedURL, $scope);
+	}
+
+	/**
+	 * @return string|null
+	 * @throws Exception
+	 */
+	function getPermalink($id, $rowType) {
+		return $this->urlMatcher->getPermalink($id, $rowType);
+	}
+
+	function getLastURLPart($url) {
+		return $this->urlMatcher->getLastURLPart($url);
+	}
+
+	/** @return array<int, mixed> */
+	function findMatchingPosts(string $requestedURLRaw, string $includeCats = '1', string $includeTags = '1') {
+		return $this->candidateFilter->findMatchingPosts($requestedURLRaw, $includeCats, $includeTags);
+	}
+
+	/** @return array<string, string> */
+	function removeExcludedPages(array $options, array $permalinks): array {
+		return $this->candidateFilter->removeExcludedPages($options, $permalinks);
+	}
+
+	/** @return array<string, string> */
+	function removeExcludedPagesWithRegex(array $options, array $permalinks, int $maxCacheCount): array {
+		return $this->candidateFilter->removeExcludedPagesWithRegex($options, $permalinks, $maxCacheCount);
+	}
+
+	/** @return array<string, string> */
+	function matchOnCats(array $permalinks, string $requestedURLCleaned, string $fullURLspacesCleaned, string $rowType): array {
+		return $this->candidateFilter->matchOnCats($permalinks, $requestedURLCleaned, $fullURLspacesCleaned, $rowType);
+	}
+
+	/** @return array<string, string> */
+	function matchOnTags(array $permalinks, string $requestedURLCleaned, string $fullURLspacesCleaned, string $rowType): array {
+		return $this->candidateFilter->matchOnTags($permalinks, $requestedURLCleaned, $fullURLspacesCleaned, $rowType);
+	}
+
+	/** @return array<string, string> */
+	function matchOnPosts(array $permalinks, string $requestedURLRaw, string $requestedURLCleaned, string $fullURLspacesCleaned, string $rowType): array {
+		return $this->candidateFilter->matchOnPosts($permalinks, $requestedURLRaw, $requestedURLCleaned, $fullURLspacesCleaned, $rowType);
+	}
+
+	/** @return array<int|string, mixed> */
+	function getLikelyMatchIDs(string $requestedURLCleaned, string $fullURLspaces, string $rowType, ?array $rows = null) {
+		return $this->levenshteinEngine->getLikelyMatchIDs($requestedURLCleaned, $fullURLspaces, $rowType, $rows);
+	}
+
+	function customLevenshtein($str1, $str2) {
+		return $this->levenshteinEngine->customLevenshtein($str1, $str2);
+	}
+
+	function save_postListener($post_id, $post = null, $update = null): void {
+		// @hook-lifecycle: opt-out - delegated SpellPostListeners::save_postListener owns request-level dedup.
+		$this->postListeners->save_postListener($post_id, $post, $update);
+	}
+
+	function delete_postListener($post_id, $post = null): void {
+		$this->postListeners->delete_postListener($post_id, $post);
+	}
+
+	function term_changedListener(int $term_id, int $tt_id = 0, string $taxonomy = ''): void {
+		$this->postListeners->term_changedListener($term_id, $tt_id, $taxonomy);
+	}
+
+	function savePostHandler($post_id, $post, $update, $saveOrDelete): void {
+		$this->postListeners->savePostHandler($post_id, $post, $update, $saveOrDelete);
+	}
+
+	function permalinkStructureChanged($var1, $newStructure): void {
+		$this->postListeners->permalinkStructureChanged($var1, $newStructure);
+	}
+
+	function initializePublishedPostsProvider(): void {
+		$this->postListeners->initializePublishedPostsProvider();
+	}
+
+	/**
+	 * @return array<int, mixed>
+	 */
+	public function findSuggestionsForURLUsingSmartCache($requestedURL, $includeCats = '1', $includeTags = true) {
+		$includeTagsStr = $includeTags ? '1' : '0';
+		return $this->findMatchingPosts($requestedURL, $includeCats, $includeTagsStr);
+	}
+
+	/** Register content hooks without constructing the matching service. */
+	static function init(): void {
+		add_action('updated_option', array(self::class, 'dispatchPermalinkStructureChanged'), 10, 3);
+		add_action('save_post', array(self::class, 'dispatchSavedPost'), 10, 3);
+		add_action('delete_post', array(ABJ_404_Solution_SpellPostListeners::class, 'captureDeletingPost'), 10, 2);
+		add_action('deleted_post', array(self::class, 'dispatchDeletedPost'), 10, 2);
+		// A category/tag create/rename/delete changes spelling-match results, so
+		// invalidate the spelling cache (including memoized no-match entries).
+		add_action('created_term', array(self::class, 'dispatchChangedTerm'), 10, 3);
+		add_action('edited_term', array(self::class, 'dispatchChangedTerm'), 10, 3);
+		add_action('delete_term', array(self::class, 'dispatchChangedTerm'), 10, 3);
+	}
+
+	/** Keep re-entrant content hooks outside matching services until settings exist. */
+	private static function shouldDeferContentHooks(): bool {
+		$optionsRepository = ABJ_404_Solution_ServiceLocator::get('options_repository');
+		// A collaborator loaded before an in-flight update can lack this API.
+		return method_exists($optionsRepository, 'isInitializingSettings')
+			&& $optionsRepository->isInitializingSettings();
+	}
+
+	/**
+	 * Resolve matching services only on a post save, in every WordPress context.
+	 * @param int $post_id
+	 * @param \WP_Post|null $post
+	 * @param bool|null $update
+	 */
+	public static function dispatchSavedPost($post_id, $post = null, $update = null): void {
+		// Creating the first suggestion page re-enters this hook before cache
+		// tables exist. Defer before constructing matching services or claiming
+		// the post ID in the request deduplicator.
+		if (self::shouldDeferContentHooks()) {
+			return;
+		}
+		// @hook-lifecycle: opt-out - SpellPostListeners::save_postListener owns request-level dedup.
+		ABJ_404_Solution_ServiceLocator::get('spell_checker')->save_postListener($post_id, $post, $update);
+	}
+
+	/**
+	 * Invalidate only after the source row is gone, using its retained context.
+	 * @param int $post_id
+	 * @param \WP_Post|null $post
+	 */
+	public static function dispatchDeletedPost($post_id, $post = null): void {
+		$post = ABJ_404_Solution_SpellPostListeners::consumeDeletedPostContext($post_id, $post);
+		if (self::shouldDeferContentHooks()) {
+			return;
+		}
+		ABJ_404_Solution_ServiceLocator::get('spell_checker')->delete_postListener($post_id, $post);
+	}
+
+	/**
+	 * @param int $term_id
+	 * @param int $tt_id
+	 * @param string $taxonomy
+	 */
+	public static function dispatchChangedTerm(int $term_id, int $tt_id = 0, string $taxonomy = ''): void {
+		if ($taxonomy !== '' && !in_array($taxonomy, array('category', 'post_tag'), true)) {
+			return;
+		}
+		if (self::shouldDeferContentHooks()) {
+			return;
+		}
+		ABJ_404_Solution_ServiceLocator::get('spell_checker')->term_changedListener($term_id, $tt_id, $taxonomy);
+	}
+
+	/**
+	 * @param string $option
+	 * @param mixed $oldStructure
+	 * @param mixed $newStructure
+	 */
+	public static function dispatchPermalinkStructureChanged($option, $oldStructure, $newStructure): void {
+		if ($option === 'permalink_structure' && !self::shouldDeferContentHooks()) {
+			ABJ_404_Solution_ServiceLocator::get('spell_checker')->permalinkStructureChanged($option, $newStructure);
+		}
+	}
+
+	/**
+	 * True only for a cached confirmed no-match: a [permalinks, rowType] packet
+	 * whose permalink list is an empty array. A cache miss (empty array()), a
+	 * positive result, and any malformed payload all return false so the caller
+	 * recomputes -- the negative short-circuit can never emit a destination.
+	 *
+	 * @param mixed $cachedPacket the getFromPermalinkCache() return value
+	 * @return bool
+	 */
+	private function isCachedNoMatchResult($cachedPacket): bool {
+		return is_array($cachedPacket) && count($cachedPacket) === 2
+			&& array_key_exists(0, $cachedPacket) && is_array($cachedPacket[0])
+			&& empty($cachedPacket[0]);
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	function getPermalinkUsingSpelling(string $requestedURL, ?string $fullRequestedURL = null, $optionsOverride = null) {
+		$abj404spellChecker = ABJ_404_Solution_ServiceLocator::get('spell_checker');
+
+		$options = is_array($optionsOverride) ? $optionsOverride : ABJ_404_Solution_ServiceLocator::get('options_repository')->getOptions();
+
+		if (@$options['auto_redirects'] == '1') {
+            $autoCats = isset($options['auto_cats']) && is_string($options['auto_cats']) ? $options['auto_cats'] : '1';
+            $autoTags = isset($options['auto_tags']) && is_string($options['auto_tags']) ? $options['auto_tags'] : '1';
+
+            // Negative-result memoization. A repeated 404 to a URL with no
+            // spelling match would otherwise re-run the full Levenshtein scan
+            // on every hit: captured rows are excluded from the pre-match
+            // redirect lookup (status/type filter in getPermalinkFromURLSamePage.sql),
+            // so an already-seen no-match URL never short-circuits before this
+            // point. We short-circuit ONLY on a cached no-match (an empty
+            // permalink list). The outcome is identical to recomputing a
+            // no-match (return null), so a stale entry can at worst miss a
+            // redirect (graceful 404), never cause a wrong one. The spelling
+            // cache is invalidated on any content change (SpellPostListeners:
+            // save/delete post, created/edited/deleted category or tag), so a
+            // URL that becomes matchable is recomputed on its next hit. A
+            // cached POSITIVE result is intentionally ignored and recomputed
+            // fresh so a deleted or unpublished destination can never be
+            // served from cache. Positive matches do not recur here in any
+            // case: a successful match is promoted to a stored AUTO redirect,
+            // so the next hit short-circuits at getActiveRedirectForURL.
+            //
+            // The memo is read for the scope this automatic match uses. A "no match" computed
+            // for another scope (the 404 page's suggestions with categories off, say) says
+            // nothing about this one and must not hide a category or tag from the redirect.
+            $autoScope = ABJ_404_Solution_SpellingMatchScope::fromFlags($autoCats, $autoTags);
+            $cachedPacket = $abj404spellChecker->getFromPermalinkCache($requestedURL, $autoScope);
+            if ($this->isCachedNoMatchResult($cachedPacket)) {
+                return null;
+            }
+
+            $permalinksPacket = $abj404spellChecker->findMatchingPosts($requestedURL,
+                    $autoCats, $autoTags);
+
+			$permalinks = $permalinksPacket[0];
+			$rowType = $permalinksPacket[1];
+
+			$minScore = ABJ_404_Solution_MinimumAutoRedirectScore::asFloat($options);
+
+			if (!is_array($permalinks) || empty($permalinks)) {
+				return null;
+			}
+			$linkScore = reset($permalinks);
+			$idAndType = key($permalinks);
+			$idAndTypeStr = is_string($idAndType) ? $idAndType : (string)$idAndType;
+			$linkScoreInt = is_scalar($linkScore) ? (int)$linkScore : 0;
+            $permalink = ABJ_404_Solution_PermalinkResolver::permalinkInfoToArray($idAndTypeStr, $linkScoreInt,
+            	is_string($rowType) ? $rowType : null, $options);
+
+			if ($permalink['score'] >= $minScore) {
+				$redirectType = $permalink['type'];
+				if (('' . $redirectType != ABJ404_TYPE_404_DISPLAYED) && ('' . $redirectType != ABJ404_TYPE_HOME)) {
+					return $permalink;
+
+				} else {
+                    $permalinkJson = json_encode($permalink);
+                    $this->logger->errorMessage("Unhandled permalink type: " .
+                            wp_kses_post(is_string($permalinkJson) ? $permalinkJson : '{}'));
+					return null;
+				}
+			}
+
+			// A match was found and rejected only for scoring under the
+			// admin's threshold. That score is the one number that explains why
+			// this URL is about to be captured instead of redirected, so hand
+			// it to the near-miss recorder before the losing branch discards
+			// the packet; the captured-404 insert reads it back and stores it
+			// on the row (NotFoundResponseService::sendTo404Page).
+			//
+			// Keyed by the full requested URL because that is the string the
+			// pipeline carries into sendTo404Page(). Callers that pass no full
+			// URL (nothing in the frontend pipeline does) fall back to the slug,
+			// which simply will not match at read time: no score, never a wrong
+			// one.
+			ABJ_404_Solution_ServiceLocator::get('near_miss_recorder')->record(array(
+				'requestedURL' => $fullRequestedURL !== null ? $fullRequestedURL : $requestedURL,
+				'score' => is_numeric($permalink['score']) ? (float)$permalink['score'] : 0.0,
+				'engineName' => ABJ_404_Solution_SpellingMatchingEngine::engineName(),
+			));
+
+			if ($fullRequestedURL !== null) {
+				$this->suggestionPublisher->publishWhenComputedForPageScope($fullRequestedURL, $permalinksPacket,
+					$autoScope, $options);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Retained for old dispatchers linked before an in-flight update.
+	 * @param string $requestedURL Preceding release's requested URL.
+	 * @return bool False declines retired server-loopback computation.
+	 */
+	public function triggerAndCleanupOnFailure(string $requestedURL): bool {
+		return false;
+	}
+
+	/** @return bool False leaves suggestion work to the rendered page's reader. */
+	public function does404PageHaveSuggestionsShortcode() {
+		return false;
+	}
+
+}

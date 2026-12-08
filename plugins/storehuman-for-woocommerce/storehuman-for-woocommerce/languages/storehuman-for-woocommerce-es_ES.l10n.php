@@ -1,0 +1,31 @@
+<?php
+// Traducción al español de Storehuman for WooCommerce (formato .l10n.php de WordPress 6.5+).
+return array(
+	'domain' => 'storehuman-for-woocommerce',
+	'plural-forms' => 'nplurals=2; plural=n != 1;',
+	'language' => 'es_ES',
+	'messages' => array(
+		'Settings' => 'Ajustes',
+		'Your store is connected to Storehuman.' => 'Tu tienda está conectada con Storehuman.',
+		'The connection could not be completed. Please try again.' => 'No se ha podido completar la conexión. Inténtalo de nuevo.',
+		'Your store is no longer connected.' => 'Tu tienda ya no está conectada.',
+		'A 3D avatar that talks to your customers by voice or chat, finds products, shows them, fills the cart and takes them to checkout. Payment is always made by the customer.' => 'Un avatar 3D que habla con tus clientes por voz o por chat, busca productos, se los enseña, llena la cesta y les lleva al pago. El pago lo hace siempre el cliente.',
+		'Connection' => 'Conexión',
+		'Connected to Storehuman.' => 'Conectada con Storehuman.',
+		'Open your Storehuman panel' => 'Abre tu panel de Storehuman',
+		'(avatar, voice, business information, credits and sales statistics).' => '(avatar, voz, información del negocio, créditos y estadísticas de ventas).',
+		'Disconnect' => 'Desconectar',
+		'Sign in or create your Storehuman account, choose an avatar and come back here. No keys to copy.' => 'Entra o crea tu cuenta de Storehuman, elige un avatar y vuelve aquí. Sin copiar ninguna clave.',
+		'Connect to Storehuman' => 'Conectar con Storehuman',
+		'Who sees it' => 'Quién lo ve',
+		'All visitors' => 'Todos los visitantes',
+		'Only store managers who are logged in (to try it first)' => 'Solo los gestores de la tienda con la sesión iniciada (para probarlo antes)',
+		'Off' => 'Apagado',
+		'How it appears' => 'Cómo aparece',
+		'Voice only: the avatar in a corner, without a window; it starts talking when opened' => 'Solo voz: el avatar en una esquina, sin ventana; empieza a hablar al abrirlo',
+		'Window with chat: customers can type or talk' => 'Ventana con chat: los clientes pueden escribir o hablar',
+		'This plugin connects to the Storehuman service (%1$s), which runs the conversation with your customers. The avatar can only do in your store what this plugin allows: search and show products, prepare the cart and take the customer to checkout. %2$s · %3$s' => 'Este plugin se conecta al servicio Storehuman (%1$s), que es quien conversa con tus clientes. El avatar solo puede hacer en tu tienda lo que permite este plugin: buscar y enseñar productos, preparar la cesta y llevar al cliente al pago. %2$s · %3$s',
+		'Terms' => 'Condiciones',
+		'Privacy' => 'Privacidad',
+	),
+);

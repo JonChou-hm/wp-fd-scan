@@ -1,0 +1,78 @@
+<?php
+/**
+ * Modellen per merk (Europese markt, recente generaties).
+ * Gebruikt in de assistent: kies je een merk, dan verschijnen de modellen vanzelf.
+ * Je kunt altijd ook zelf iets anders typen.
+ */
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+function zeplanix_models_db() {
+	return array(
+		'Abarth'        => array( '500', '500e', '595', '695', '600e', '124 Spider' ),
+		'Alfa Romeo'    => array( 'Giulia', 'Giulietta', 'Junior', 'MiTo', 'Stelvio', 'Tonale', '4C' ),
+		'Alpine'        => array( 'A110', 'A290', 'A390' ),
+		'Aston Martin'  => array( 'DB11', 'DB12', 'DBS', 'DBX', 'Vantage', 'Vanquish' ),
+		'Audi'          => array( 'A1', 'A3', 'A4', 'A4 Avant', 'A5', 'A5 Sportback', 'A6', 'A6 Avant', 'A6 e-tron', 'A7', 'A8', 'Q2', 'Q3', 'Q3 Sportback', 'Q4 e-tron', 'Q4 Sportback e-tron', 'Q5', 'Q5 Sportback', 'Q6 e-tron', 'Q7', 'Q8', 'Q8 e-tron', 'e-tron', 'e-tron GT', 'RS 3', 'RS 4', 'RS 5', 'RS 6', 'RS 7', 'RS Q3', 'RS Q8', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'SQ5', 'SQ7', 'SQ8', 'TT', 'R8' ),
+		'Bentley'       => array( 'Bentayga', 'Continental GT', 'Continental GTC', 'Flying Spur' ),
+		'BMW'           => array( '1 Reeks', '2 Reeks', '2 Reeks Active Tourer', '2 Reeks Gran Coupé', '3 Reeks', '3 Reeks Touring', '4 Reeks', '4 Reeks Gran Coupé', '5 Reeks', '5 Reeks Touring', '6 Reeks Gran Turismo', '7 Reeks', '8 Reeks', 'X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'XM', 'Z4', 'i3', 'i4', 'i5', 'i7', 'iX', 'iX1', 'iX2', 'iX3', 'M2', 'M3', 'M4', 'M5', 'M8', 'X3 M', 'X5 M', 'X6 M' ),
+		'BYD'           => array( 'Atto 2', 'Atto 3', 'Dolphin', 'Dolphin Surf', 'Han', 'Seal', 'Seal U', 'Sealion 7', 'Tang' ),
+		'Bugatti'       => array( 'Chiron', 'Veyron', 'Tourbillon' ),
+		'Cadillac'      => array( 'Escalade', 'Lyriq', 'XT4', 'XT5', 'XT6' ),
+		'Chevrolet'     => array( 'Camaro', 'Corvette', 'Tahoe', 'Silverado' ),
+		'Chrysler'      => array( '300C', 'Pacifica', 'Voyager' ),
+		'Citroën'       => array( 'C1', 'C3', 'C3 Aircross', 'C4', 'C4 X', 'C5 Aircross', 'C5 X', 'Berlingo', 'SpaceTourer', 'Ami', 'ë-C3', 'ë-C4' ),
+		'Cupra'         => array( 'Born', 'Formentor', 'Leon', 'Leon Sportstourer', 'Ateca', 'Tavascan', 'Terramar' ),
+		'Dacia'         => array( 'Sandero', 'Sandero Stepway', 'Duster', 'Jogger', 'Spring', 'Bigster', 'Logan' ),
+		'Dodge'         => array( 'Challenger', 'Charger', 'Durango', 'RAM 1500' ),
+		'DS'            => array( 'DS 3', 'DS 4', 'DS 7', 'DS 9', 'N°8' ),
+		'Ferrari'       => array( '296 GTB', '296 GTS', '488', 'F8 Tributo', 'Roma', 'Portofino', 'SF90 Stradale', '812 Superfast', 'Purosangue', '12Cilindri' ),
+		'Fiat'          => array( '500', '500e', '500X', '600', 'Panda', 'Tipo', 'Doblo', 'Ducato', 'Grande Panda' ),
+		'Fisker'        => array( 'Ocean' ),
+		'Ford'          => array( 'Fiesta', 'Focus', 'Focus Clipper', 'Puma', 'Kuga', 'Mustang', 'Mustang Mach-E', 'Explorer', 'Capri', 'Ranger', 'Transit', 'Transit Custom', 'Tourneo Connect', 'S-MAX', 'Galaxy', 'EcoSport' ),
+		'Genesis'       => array( 'G70', 'G80', 'GV60', 'GV70', 'GV80' ),
+		'Honda'         => array( 'Civic', 'Civic Type R', 'CR-V', 'HR-V', 'Jazz', 'ZR-V', 'e:Ny1', 'Honda e' ),
+		'Hyundai'       => array( 'i10', 'i20', 'i30', 'Bayon', 'Kona', 'Kona Electric', 'Tucson', 'Santa Fe', 'Ioniq', 'Ioniq 5', 'Ioniq 6', 'Inster' ),
+		'Ineos'         => array( 'Grenadier', 'Quartermaster' ),
+		'Infiniti'      => array( 'Q30', 'Q50', 'QX30', 'QX70' ),
+		'Jaguar'        => array( 'E-Pace', 'F-Pace', 'F-Type', 'I-Pace', 'XE', 'XF' ),
+		'Jeep'          => array( 'Avenger', 'Compass', 'Renegade', 'Wrangler', 'Grand Cherokee', 'Gladiator' ),
+		'Kia'           => array( 'Picanto', 'Rio', 'Stonic', 'Ceed', 'ProCeed', 'XCeed', 'Niro', 'e-Niro', 'Sportage', 'Sorento', 'EV3', 'EV6', 'EV9' ),
+		'Lamborghini'   => array( 'Huracán', 'Revuelto', 'Temerario', 'Urus', 'Aventador' ),
+		'Lancia'        => array( 'Ypsilon' ),
+		'Land Rover'    => array( 'Defender', 'Discovery', 'Discovery Sport', 'Range Rover', 'Range Rover Evoque', 'Range Rover Sport', 'Range Rover Velar' ),
+		'Lexus'         => array( 'CT', 'ES', 'IS', 'LBX', 'LC', 'LS', 'NX', 'RX', 'RZ', 'UX' ),
+		'Lotus'         => array( 'Eletre', 'Emeya', 'Emira', 'Evora', 'Exige' ),
+		'Lucid'         => array( 'Air', 'Gravity' ),
+		'Lynk & Co'     => array( '01', '02', '08' ),
+		'Maserati'      => array( 'Ghibli', 'Grecale', 'GranTurismo', 'GranCabrio', 'Levante', 'MC20', 'Quattroporte' ),
+		'Mazda'         => array( 'Mazda2', 'Mazda3', 'Mazda6', 'CX-3', 'CX-30', 'CX-5', 'CX-60', 'CX-80', 'MX-5', 'MX-30', 'Mazda6e' ),
+		'McLaren'       => array( '570S', '720S', '750S', 'Artura', 'GT', 'GTS' ),
+		'Mercedes-AMG'  => array( 'A 35', 'A 45', 'C 43', 'C 63', 'CLA 35', 'CLA 45', 'E 53', 'E 63', 'G 63', 'GLA 35', 'GLA 45', 'GLC 43', 'GLC 63', 'GLE 53', 'GLE 63', 'GT', 'GT 4-Door', 'GT SUV', 'SL', 'EQE 53', 'EQS 53' ),
+		'Mercedes-Benz' => array( 'A-Klasse', 'B-Klasse', 'C-Klasse', 'C-Klasse Break', 'CLA', 'CLA Shooting Brake', 'CLE', 'CLS', 'E-Klasse', 'E-Klasse Break', 'S-Klasse', 'GLA', 'GLB', 'GLC', 'GLC Coupé', 'GLE', 'GLE Coupé', 'GLS', 'G-Klasse', 'SL', 'AMG GT', 'EQA', 'EQB', 'EQC', 'EQE', 'EQE SUV', 'EQS', 'EQS SUV', 'EQV', 'V-Klasse', 'Vito', 'Sprinter', 'Citan', 'T-Klasse', 'Maybach' ),
+		'MG'            => array( 'MG3', 'MG4', 'MG5', 'ZS', 'HS', 'Marvel R', 'Cyberster', 'S5' ),
+		'Mini'          => array( 'Cooper', 'Cooper 5-deurs', 'Cabrio', 'Clubman', 'Countryman', 'Aceman', 'John Cooper Works' ),
+		'Mitsubishi'    => array( 'ASX', 'Colt', 'Eclipse Cross', 'Outlander', 'Space Star', 'L200' ),
+		'Nissan'        => array( 'Micra', 'Juke', 'Qashqai', 'X-Trail', 'Leaf', 'Ariya', 'Navara', 'GT-R', '370Z' ),
+		'Opel'          => array( 'Corsa', 'Astra', 'Astra Sports Tourer', 'Mokka', 'Crossland', 'Grandland', 'Frontera', 'Insignia', 'Combo', 'Zafira Life', 'Vivaro' ),
+		'Peugeot'       => array( '108', '208', '2008', '308', '308 SW', '3008', '408', '508', '508 SW', '5008', 'Rifter', 'Partner', 'Traveller', 'e-208', 'e-2008' ),
+		'Polestar'      => array( 'Polestar 2', 'Polestar 3', 'Polestar 4' ),
+		'Porsche'       => array( '911', '718 Boxster', '718 Cayman', 'Cayenne', 'Cayenne Coupé', 'Macan', 'Macan Electric', 'Panamera', 'Panamera Sport Turismo', 'Taycan', 'Taycan Cross Turismo', 'Taycan Sport Turismo' ),
+		'Renault'       => array( 'Clio', 'Captur', 'Mégane', 'Mégane E-Tech', 'Arkana', 'Austral', 'Espace', 'Rafale', 'Scénic E-Tech', 'Symbioz', 'Twingo', 'Zoe', 'Renault 5', 'Renault 4', 'Kangoo', 'Trafic' ),
+		'Rolls-Royce'   => array( 'Cullinan', 'Ghost', 'Phantom', 'Spectre', 'Wraith', 'Dawn' ),
+		'Saab'          => array( '9-3', '9-5' ),
+		'SEAT'          => array( 'Ibiza', 'Arona', 'Leon', 'Leon Sportstourer', 'Ateca', 'Tarraco', 'Mii' ),
+		'Škoda'         => array( 'Fabia', 'Scala', 'Kamiq', 'Karoq', 'Kodiaq', 'Octavia', 'Octavia Combi', 'Superb', 'Superb Combi', 'Enyaq', 'Enyaq Coupé', 'Elroq', 'Citigo' ),
+		'Smart'         => array( 'fortwo', 'forfour', '#1', '#3', '#5' ),
+		'SsangYong'     => array( 'Korando', 'Rexton', 'Tivoli', 'Torres', 'Musso' ),
+		'Subaru'        => array( 'Forester', 'Impreza', 'Outback', 'XV', 'Crosstrek', 'Solterra', 'BRZ' ),
+		'Suzuki'        => array( 'Swift', 'Ignis', 'Vitara', 'S-Cross', 'Jimny', 'Swace', 'Across' ),
+		'Tesla'         => array( 'Model 3', 'Model Y', 'Model S', 'Model X', 'Cybertruck' ),
+		'Toyota'        => array( 'Aygo X', 'Yaris', 'Yaris Cross', 'Corolla', 'Corolla Touring Sports', 'C-HR', 'RAV4', 'Highlander', 'Land Cruiser', 'bZ4X', 'Camry', 'Prius', 'GR86', 'GR Yaris', 'Supra', 'Hilux', 'Proace' ),
+		'Volkswagen'    => array( 'Polo', 'Golf', 'Golf Variant', 'Golf GTI', 'Golf R', 'T-Cross', 'T-Roc', 'Taigo', 'Tiguan', 'Tiguan Allspace', 'Touareg', 'Touran', 'Passat', 'Passat Variant', 'Arteon', 'Arteon Shooting Brake', 'ID.3', 'ID.4', 'ID.5', 'ID.7', 'ID. Buzz', 'Caddy', 'Multivan', 'Transporter', 'Amarok', 'up!' ),
+		'Volvo'         => array( 'EX30', 'EX40', 'EC40', 'EX90', 'XC40', 'XC60', 'XC90', 'S60', 'S90', 'V60', 'V60 Cross Country', 'V90', 'V90 Cross Country' ),
+		'XPeng'         => array( 'G6', 'G9', 'P7' ),
+		'Zeekr'         => array( '001', '7X', 'X' ),
+	);
+}
