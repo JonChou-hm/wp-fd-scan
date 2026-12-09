@@ -1,0 +1,50 @@
+rules:
+  - id: wp-sqli
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: request into $wpdb without prepare (SQLi)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_POST}, {pattern: $_REQUEST}, {pattern: $_COOKIE}]
+    pattern-sanitizers: [{pattern: "$wpdb->prepare(...)"}, {pattern: "esc_sql(...)"}, {pattern: "absint(...)"}, {pattern: "intval(...)"}, {pattern: "(int)$X"}, {pattern: "sanitize_key(...)"}]
+    pattern-sinks:
+      - patterns: [{pattern-either: [{pattern: "$wpdb->query($S)"}, {pattern: "$wpdb->get_results($S, ...)"}, {pattern: "$wpdb->get_results($S)"}, {pattern: "$wpdb->get_var($S, ...)"}, {pattern: "$wpdb->get_var($S)"}, {pattern: "$wpdb->get_row($S, ...)"}, {pattern: "$wpdb->get_col($S, ...)"}]}]
+  - id: taint-include
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: request into include (LFI/RFI)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_POST}, {pattern: $_REQUEST}, {pattern: $_COOKIE}]
+    pattern-sanitizers: [{pattern: "basename(...)"}, {pattern: "realpath(...)"}]
+    pattern-sinks: [{patterns: [{pattern-either: [{pattern: "include $X;"}, {pattern: "include_once $X;"}, {pattern: "require $X;"}, {pattern: "require_once $X;"}]}]}]
+  - id: taint-exec
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: request into command exec (RCE)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_POST}, {pattern: $_REQUEST}, {pattern: $_COOKIE}]
+    pattern-sanitizers: [{pattern: "escapeshellarg(...)"}, {pattern: "escapeshellcmd(...)"}, {pattern: "intval(...)"}, {pattern: "(int)$X"}]
+    pattern-sinks: [{patterns: [{pattern-either: [{pattern: "exec($S, ...)"}, {pattern: "system($S, ...)"}, {pattern: "shell_exec($S)"}, {pattern: "passthru($S, ...)"}, {pattern: "popen($S, ...)"}, {pattern: "proc_open($S, ...)"}]}, {metavariable-pattern: {metavariable: $S, patterns: [{pattern-not: "\"...\""}]}}]}]
+  - id: taint-unserialize
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: request into unserialize (object injection)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_POST}, {pattern: $_REQUEST}, {pattern: $_COOKIE}]
+    pattern-sanitizers: [{pattern: "json_decode(...)"}]
+    pattern-sinks: [{patterns: [{pattern: "unserialize($S, ...)"}]}]
+  - id: taint-filepath
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: request into filesystem path (traversal)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_POST}, {pattern: $_REQUEST}, {pattern: $_COOKIE}]
+    pattern-sanitizers: [{pattern: "basename(...)"}, {pattern: "realpath(...)"}, {pattern: "intval(...)"}, {pattern: "absint(...)"}]
+    pattern-sinks: [{patterns: [{pattern-either: [{pattern: "readfile($S)"}, {pattern: "unlink($S)"}, {pattern: "file_get_contents($S)"}, {pattern: "fopen($S, ...)"}, {pattern: "file_put_contents($S, ...)"}, {pattern: "fpassthru($S)"}, {pattern: "$R->sendFile($S, ...)"}]}]}]
+  - id: wp-reflected-xss
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: request echoed without WP escaping (reflected XSS)
+    pattern-sources: [{pattern: $_GET}, {pattern: $_REQUEST}, {pattern: $_COOKIE}, {pattern: $_SERVER}]
+    pattern-sanitizers: [{pattern: "esc_html(...)"}, {pattern: "esc_attr(...)"}, {pattern: "esc_url(...)"}, {pattern: "esc_js(...)"}, {pattern: "wp_kses(...)"}, {pattern: "wp_kses_post(...)"}, {pattern: "sanitize_text_field(...)"}, {pattern: "sanitize_key(...)"}, {pattern: "absint(...)"}, {pattern: "intval(...)"}, {pattern: "(int)$X"}, {pattern: "esc_html__(...)"}, {pattern: "esc_attr__(...)"}, {pattern: "htmlspecialchars(...)"}, {pattern: "json_encode(...)"}]
+    pattern-sinks: [{patterns: [{pattern-either: [{pattern: "echo $S;"}, {pattern: "print $S;"}, {pattern: "printf(..., $S, ...)"}, {pattern: "die($S)"}, {pattern: "wp_die($S, ...)"}]}]}]
