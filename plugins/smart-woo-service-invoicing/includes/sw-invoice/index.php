@@ -1,2 +1,0 @@
-<?php
-// code is poetry.

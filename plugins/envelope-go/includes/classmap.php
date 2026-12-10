@@ -1,3 +1,0 @@
-<?php return ['ENGO_Cron_Manager' => 'C:\xampp\htdocs\www\envelope-go\wp-content\plugins\envelope-go/includes/cron/class-engo-cron-manager.php',
-'ENGO_Event_Handler' => 'C:\xampp\htdocs\www\envelope-go\wp-content\plugins\envelope-go/includes/events/class-engo-event-handler.php',
-'ENGO_User_Subscription_Manager' => 'C:\xampp\htdocs\www\envelope-go\wp-content\plugins\envelope-go/includes/wordpress/class-engo-user-subscription-manager.php',];

@@ -1,1 +1,0 @@
-<?php return array('dependencies' => array('lodash', 'wc-blocks-checkout', 'wc-blocks-shared-hocs', 'wc-settings', 'wp-data', 'wp-element', 'wp-i18n', 'wp-polyfill'), 'version' => 'bf17f37f0ec0980365c3');

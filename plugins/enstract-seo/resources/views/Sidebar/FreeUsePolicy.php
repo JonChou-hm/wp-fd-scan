@@ -1,1 +1,0 @@
-<p>In order to use the free version of Enstract, you need to agree to show a snippet of text at the bottom of my entity pages which states: Entity Extraction by <a href="https://www.bluearray.co.uk/enstract/" target="_blank">Blue Array’s ‘Enstract’ Plugin.</a> To do this head over to the settings page in the enstract page and tick the box and save.</p>

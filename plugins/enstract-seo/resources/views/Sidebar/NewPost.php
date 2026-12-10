@@ -1,1 +1,0 @@
-<p> You need to save this post as a draft or publish it before running the Enstract functionality.</p>

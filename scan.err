@@ -1,0 +1,26 @@
+               
+               
+┌─────────────┐
+│ Scan Status │
+└─────────────┘
+  Scanning 75974 files with 6 Code rules:
+  Scanning 75974 files with 6 php rules.
+                
+                
+┌──────────────┐
+│ Scan Summary │
+└──────────────┘
+✅ Scan completed successfully.
+ • Findings: 3103 (3103 blocking)
+ • Rules run: 6
+ • Targets scanned: 75974
+ • Parsed lines: ~99.9%
+ • Scan skipped: 
+   ◦ Matching --exclude patterns: 305
+   ◦ Files larger than  files 1.0 MB: 19
+   ◦ Files matching .semgrepignore patterns: 610
+ • For a detailed list of skipped files and lines, run semgrep with the --verbose flag
+Ran 6 rules on 75974 files: 3103 findings.
+
+📢 Too many findings? Try Semgrep Pro for more powerful queries and less noise.
+   See https://sg.run/false-positives.
